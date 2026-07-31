@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cyber Frame - Hand Tracking Effect</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: #0b0e14;
+      color: #e0e6ed;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .container {
+      position: relative;
+      width: 640px;
+      max-width: 90vw;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      background: #111827;
+    }
+
+    .video-wrapper {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+    }
+
+    video, canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* Transformasi Cermin agar seperti kamera selfie */
+    .mirror {
+      transform: scaleX(-1);
+    }
+
+    /* Panel UI Overlay (Cyberpunk Style) */
+    .ui-panel {
+      position: absolute;
+      right: 20px;
+      top: 20px;
+      background: rgba(15, 23, 42, 0.75);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 8px;
+      padding: 12px 16px;
+      color: #00f2fe;
+      font-size: 0.8rem;
+      letter-spacing: 1px;
+      z-index: 10;
+    }
+
+    .ui-panel h4 {
+      font-size: 0.65rem;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+
+    .ui-panel h2 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: #38bdf8;
+      text-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+    }
+
+    .footer-bar {
+      padding: 12px 20px;
+      background: #0f172a;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.75rem;
+      color: #64748b;
+      border-top: 1px solid #1e293b;
+    }
+
+    .status-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      background: #22c55e;
+      border-radius: 50%;
+      margin-right: 6px;
+      box-shadow: 0 0 6px #22c55e;
+    }
+  </style>
+
+  <!-- MediaPipe Hand Landmarker via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/vision_bundle.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+  <div class="container">
+    <div class="video-wrapper">
+      <video id="webcam" autoplay playsinline class="mirror"></video>
+      <canvas id="output_canvas" class="mirror"></canvas>
+
+      <!-- Overlay UI Ala Cyberpunk -->
+      <div class="ui-panel">
+        <h4>CAMERA MODE // AI</h4>
+        <h2>SUBJECT DETECTION</h2>
+      </div>
+    </div>
+
+    <div class="footer-bar">
+      <div><span class="status-dot"></span> CYBER FRAME ACTIVE</div>
+      <div>HAND FRAME ACCURACY</div>
+    </div>
+  </div>
+
+  <script>
+    const { HandLandmarker, FilesetResolver } = vision;
+
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("output_canvas");
+    const ctx = canvas.getContext("2d");
+
+    let handLandmarker = undefined;
+    let lastVideoTime = -1;
+
+    // 1. Inisialisasi Model MediaPipe
+    async function createHandLandmarker() {
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm"
+      );
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 2
+      });
+      startWebcam();
+    }
+
+    // 2. Akses Webcam Kamera
+    async function startWebcam() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 1280, height: 720 }
+        });
+        video.srcObject = stream;
+        video.addEventListener("loadeddata", predictWebcam);
+      } catch (err) {
+        alert("Tidak dapat mengakses kamera: " + err.message);
+      }
+    }
+
+    // 3. Prediksi dan Render Frame per Frame
+    async function predictWebcam() {
+      // Sesuaikan ukuran Canvas dengan Video
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      let startTimeMs = performance.now();
+      if (lastVideoTime !== video.currentTime) {
+        lastVideoTime = video.currentTime;
+        const results = handLandmarker.detectForVideo(video, startTimeMs);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Jika terdeteksi minimal 2 tangan (atau ujung jari)
+        if (results.landmarks && results.landmarks.length >= 2) {
+          const hand1 = results.landmarks[0];
+          const hand2 = results.landmarks[1];
+
+          // Ambil koordinat Ujung Jelunjuk (Index Finger Tip = 8) dan Ibu Jari (Thumb Tip = 4)
+          const p1 = getCoords(hand1[8]); // Telunjuk Tangan 1
+          const p2 = getCoords(hand1[4]); // Ibu Jari Tangan 1
+          const p3 = getCoords(hand2[4]); // Ibu Jari Tangan 2
+          const p4 = getCoords(hand2[8]); // Telunjuk Tangan 2
+
+          drawCyberFrame([p1, p2, p3, p4]);
+        }
+      }
+
+      requestAnimationFrame(predictWebcam);
+    }
+
+    function getCoords(landmark) {
+      return {
+        x: landmark.x * canvas.width,
+        y: landmark.y * canvas.height
+      };
+    }
+
+    // 4. Menggambar Efek Hologram Sci-Fi
+    function drawCyberFrame(points) {
+      ctx.save();
+
+      // Path Polygon
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
+      ctx.closePath();
+
+      // Isi efek transparan cyan/biru
+      ctx.fillStyle = "rgba(0, 242, 254, 0.15)";
+      ctx.fill();
+
+      // Border Glow Neon
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#00f2fe";
+      ctx.shadowColor = "#00f2fe";
+      ctx.shadowBlur = 12;
+      ctx.stroke();
+
+      // Efek Garis Scanline di dalam area frame
+      ctx.clip();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(0, 242, 254, 0.25)";
+      for (let y = 0; y < canvas.height; y += 8) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // Gambar titik-titik sudut (Joint Points)
+      points.forEach(p => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "#38bdf8";
+        ctx.shadowBlur = 10;
+        ctx.fill();
+      });
+    }
+
+    // Jalankan program
+    createHandLandmarker();
+  </script>
+</body>
+</html>
